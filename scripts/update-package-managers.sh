@@ -31,9 +31,17 @@ else
 fi
 
 VERSION_NUM="${VERSION#v}"  # strip leading v if present
+VERSION_NUM="${VERSION_NUM//[[:space:]]/}"
 
 if [[ -z "${VERSION_NUM}" ]]; then
   echo "ERROR: Could not determine version. Pass it manually: $0 <version>"
+  exit 1
+fi
+
+# The version is interpolated into a Ruby formula and a JSON manifest below.
+# Only strict semver is accepted so no other characters can reach those files.
+if ! [[ "${VERSION_NUM}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "ERROR: Version '${VERSION_NUM}' is not strict semver (MAJOR.MINOR.PATCH)."
   exit 1
 fi
 
@@ -52,9 +60,16 @@ curl -fsSL "${BASE_URL}/latest/razorpay-windows-checksums.txt" -o "${TMPDIR}/win
 # ---------------------------------------------------------------------------
 # Extract SHA256 hashes
 # ---------------------------------------------------------------------------
+# Exact match on the versioned file name; the result must be a 64-hex SHA-256
+# because it is interpolated into the formula and manifest below.
 get_sha() {
-  local file="$1" checksums="$2"
-  grep "${file}" "${checksums}" | awk '{print $1}'
+  local file="razorpay_${VERSION_NUM}_$1" checksums="$2" sha
+  sha=$(awk -v f="${file}" '$2 == f { print $1 }' "${checksums}")
+  if ! [[ "${sha}" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "ERROR: No valid SHA-256 for ${file} in ${checksums}" >&2
+    exit 1
+  fi
+  printf '%s' "${sha}"
 }
 
 MAC_ARM64_SHA=$(get_sha "mac-os_arm64.tar.gz" "${TMPDIR}/mac-checksums.txt")

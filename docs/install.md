@@ -11,11 +11,13 @@ To install the Razorpay CLI, you must complete the following actions:
 
 ### Quick Install (macOS and Linux)
 
-Run the install script to automatically detect your OS and architecture, download the latest binary, and install it to `~/.local/bin`:
+Run the install script to automatically detect your OS and architecture, download the latest binary, verify its SHA-256 checksum, and install it to `~/.local/bin`:
 
 ```bash
 curl -fsSL https://razorpay.com/cli/latest/install.sh | bash
 ```
+
+If [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is installed, the script also verifies the Sigstore signature on the checksum manifest and refuses to install if it does not match the Razorpay CLI release workflow identity.
 
 ### Homebrew (macOS)
 
@@ -42,34 +44,43 @@ scoop bucket add razorpay https://github.com/razorpay/scoop-razorpay-cli.git && 
 
    **Apple Silicon:**
    ```bash
-   curl -fsSL https://razorpay.com/cli/latest/razorpay_mac-os_arm64.tar.gz | tar -xz
+   curl -fsSL -O https://razorpay.com/cli/latest/razorpay_mac-os_arm64.tar.gz
    ```
 
    **Intel:**
    ```bash
-   curl -fsSL https://razorpay.com/cli/latest/razorpay_mac-os_x86_64.tar.gz | tar -xz
+   curl -fsSL -O https://razorpay.com/cli/latest/razorpay_mac-os_x86_64.tar.gz
    ```
 
-2. Extract the archive.
+2. Verify the checksum before extracting. The manifest lists the versioned file name, so compare against the entry for your architecture.
+
+   ```bash
+   curl -fsSL https://razorpay.com/cli/latest/razorpay-mac-checksums.txt
+   shasum -a 256 razorpay_mac-os_<arch>.tar.gz
+   ```
+
+   The two SHA-256 values must match. If they do not, delete the download and do not continue.
+
+3. Extract the archive.
 
    ```bash
    tar -xvf razorpay_mac-os_<arch>.tar.gz
    ```
 
-3. Make the binary executable and remove the macOS quarantine attribute.
+4. Make the binary executable and remove the macOS quarantine attribute.
 
    ```bash
    chmod +x ./razorpay
    xattr -d com.apple.quarantine ./razorpay
    ```
 
-4. Move the binary to your execution path.
+5. Move the binary to your execution path.
 
    ```bash
    sudo mv razorpay /usr/local/bin/
    ```
 
-5. Verify the installation.
+6. Verify the installation.
 
    ```bash
    razorpay --version
@@ -94,12 +105,12 @@ scoop bucket add razorpay https://github.com/razorpay/scoop-razorpay-cli.git && 
 
    **x86-64 (tar.gz):**
    ```bash
-   curl -fsSL https://razorpay.com/cli/latest/razorpay_linux_x86_64.tar.gz | tar -xz
+   curl -fsSL -O https://razorpay.com/cli/latest/razorpay_linux_x86_64.tar.gz
    ```
 
    **ARM64 (tar.gz):**
    ```bash
-   curl -fsSL https://razorpay.com/cli/latest/razorpay_linux_arm64.tar.gz | tar -xz
+   curl -fsSL -O https://razorpay.com/cli/latest/razorpay_linux_arm64.tar.gz
    ```
 
    **x86-64 (deb):**
@@ -126,7 +137,16 @@ scoop bucket add razorpay https://github.com/razorpay/scoop-razorpay-cli.git && 
    && sudo rpm -i /tmp/razorpay.rpm
    ```
 
-2. Install based on the format you downloaded.
+2. Verify the checksum before installing. The manifest lists the versioned file name, so compare against the entry for your architecture and format.
+
+   ```bash
+   curl -fsSL https://razorpay.com/cli/latest/razorpay-linux-checksums.txt
+   sha256sum razorpay_linux_<arch>.<format>
+   ```
+
+   The two SHA-256 values must match. If they do not, delete the download and do not continue.
+
+3. Install based on the format you downloaded.
 
    For `tar.gz`:
 
@@ -147,7 +167,7 @@ scoop bucket add razorpay https://github.com/razorpay/scoop-razorpay-cli.git && 
    sudo rpm -i razorpay_linux_<arch>.rpm
    ```
 
-3. Verify the installation.
+4. Verify the installation.
 
    ```bash
    razorpay --version
@@ -176,7 +196,16 @@ scoop bucket add razorpay https://github.com/razorpay/scoop-razorpay-cli.git && 
    curl.exe -fsSL -o razorpay_windows_i386.zip https://razorpay.com/cli/latest/razorpay_windows_i386.zip
    ```
 
-2. Extract the archive.
+2. Verify the checksum before extracting. The manifest lists the versioned file name, so compare against the entry for your architecture.
+
+   ```powershell
+   curl.exe -fsSL https://razorpay.com/cli/latest/razorpay-windows-checksums.txt
+   (Get-FileHash razorpay_windows_<arch>.zip -Algorithm SHA256).Hash.ToLower()
+   ```
+
+   The two SHA-256 values must match. If they do not, delete the download and do not continue.
+
+3. Extract the archive.
 
    Open PowerShell in the folder where you downloaded the file and run:
 
@@ -184,14 +213,14 @@ scoop bucket add razorpay https://github.com/razorpay/scoop-razorpay-cli.git && 
    Expand-Archive razorpay_windows_<arch>.zip -DestinationPath .
    ```
 
-3. Add the binary to your Path environment variable.
+4. Add the binary to your Path environment variable.
 
    1. Open **System Properties** > **Environment Variables**.
    2. Under **System variables**, select **Path** > **Edit** > **New**.
    3. Add the folder path where `razorpay.exe` is located.
    4. Click **OK** to save the changes.
 
-4. Verify the installation.
+5. Verify the installation.
 
    Open a new terminal and run:
 
