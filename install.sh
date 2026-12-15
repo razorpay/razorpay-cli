@@ -56,11 +56,10 @@ curl -fsSL "${BASE_URL}/${CHECKSUMS}" -o "$TMP_DIR/$CHECKSUMS"
 # ---------------------------------------------------------------------------
 if command -v cosign >/dev/null 2>&1; then
   echo "Verifying checksum manifest signature..."
-  curl -fsSL "${BASE_URL}/${CHECKSUMS}.sig" -o "$TMP_DIR/$CHECKSUMS.sig"
-  curl -fsSL "${BASE_URL}/${CHECKSUMS}.pem" -o "$TMP_DIR/$CHECKSUMS.pem"
+  curl -fsSL "${BASE_URL}/${CHECKSUMS}.sigstore.json" -o "$TMP_DIR/$CHECKSUMS.sigstore.json" \
+    || die "Signature bundle ${CHECKSUMS}.sigstore.json is not published for ${VERSION}. Refusing to install."
   cosign verify-blob \
-    --certificate "$TMP_DIR/$CHECKSUMS.pem" \
-    --signature "$TMP_DIR/$CHECKSUMS.sig" \
+    --bundle "$TMP_DIR/$CHECKSUMS.sigstore.json" \
     --certificate-identity-regexp "$SIGNING_IDENTITY_REGEXP" \
     --certificate-oidc-issuer "$SIGNING_OIDC_ISSUER" \
     "$TMP_DIR/$CHECKSUMS" >/dev/null \

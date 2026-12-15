@@ -1,6 +1,6 @@
 name: Release
 # Tag push (v*): builds binaries on all platforms, signs the checksum manifests
-# with Sigstore (keyless, bound to this workflow's OIDC identity), uploads to
+# with Sigstore (keyless bundle, bound to this workflow's OIDC identity), uploads to
 # cli/<version>/ in S3, then - after approval in the "cli-production"
 # environment - copies the versioned artifacts to cli/latest/.
 #
@@ -47,6 +47,8 @@ jobs:
 
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: "v3.1.6"
 
       - name: Run GoReleaser (mac)
         uses: goreleaser/goreleaser-action@v6
@@ -86,6 +88,8 @@ jobs:
 
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: "v3.1.6"
 
       - name: Run GoReleaser (linux)
         uses: goreleaser/goreleaser-action@v6
@@ -125,6 +129,8 @@ jobs:
 
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: "v3.1.6"
 
       - name: Run GoReleaser (windows)
         uses: goreleaser/goreleaser-action@v6
@@ -218,9 +224,9 @@ jobs:
             "razorpay_${VERSION_NUM}_linux_arm64.rpm" \
             "razorpay_${VERSION_NUM}_windows_x86_64.zip" \
             "razorpay_${VERSION_NUM}_windows_i386.zip" \
-            "razorpay-mac-checksums.txt" "razorpay-mac-checksums.txt.sig" "razorpay-mac-checksums.txt.pem" \
-            "razorpay-linux-checksums.txt" "razorpay-linux-checksums.txt.sig" "razorpay-linux-checksums.txt.pem" \
-            "razorpay-windows-checksums.txt" "razorpay-windows-checksums.txt.sig" "razorpay-windows-checksums.txt.pem"
+            "razorpay-mac-checksums.txt"     "razorpay-mac-checksums.txt.sigstore.json" \
+            "razorpay-linux-checksums.txt"   "razorpay-linux-checksums.txt.sigstore.json" \
+            "razorpay-windows-checksums.txt" "razorpay-windows-checksums.txt.sigstore.json"
           do
             if ! aws s3api head-object --bucket "$BUCKET" --key "cli/${VERSION_NUM}/${key}" --region "$REGION" >/dev/null 2>&1; then
               echo "::error::missing s3://${BUCKET}/cli/${VERSION_NUM}/${key}"
@@ -255,11 +261,10 @@ jobs:
           promote "razorpay_${VERSION_NUM}_windows_x86_64.zip" razorpay_windows_x86_64.zip application/zip
           promote "razorpay_${VERSION_NUM}_windows_i386.zip"   razorpay_windows_i386.zip   application/zip
 
-          # Checksum manifests plus their Sigstore signature and certificate
+          # Checksum manifests plus their Sigstore bundles
           for os in mac linux windows; do
-            promote "razorpay-${os}-checksums.txt"     "razorpay-${os}-checksums.txt"     text/plain
-            promote "razorpay-${os}-checksums.txt.sig" "razorpay-${os}-checksums.txt.sig" text/plain
-            promote "razorpay-${os}-checksums.txt.pem" "razorpay-${os}-checksums.txt.pem" application/x-pem-file
+            promote "razorpay-${os}-checksums.txt"               "razorpay-${os}-checksums.txt"               text/plain
+            promote "razorpay-${os}-checksums.txt.sigstore.json" "razorpay-${os}-checksums.txt.sigstore.json" application/json
           done
 
       - name: Write install script and version marker

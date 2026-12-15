@@ -72,12 +72,12 @@ snapshot:
 # Requires cosign on PATH (sigstore/cosign-installer in release.yml).
 signs:
   - cmd: cosign
-    certificate: "${artifact}.pem"
-    signature: "${artifact}.sig"
+    # Sigstore bundle (cosign >= 2.2 writes it, cosign 3 requires it): one
+    # file holding the signature, the certificate, and the transparency-log entry.
+    signature: "${artifact}.sigstore.json"
     args:
       - sign-blob
-      - "--output-certificate=${certificate}"
-      - "--output-signature=${signature}"
+      - "--bundle=${signature}"
       - "${artifact}"
       - "--yes"
     artifacts: checksum
@@ -94,7 +94,7 @@ blobs:
 nfpms:
   - id: deb
     package_name: razorpay
-    builds:
+    ids:
       - razorpay-linux-amd64
       - razorpay-linux-arm64
     vendor: Razorpay Software Private Limited
@@ -110,7 +110,7 @@ nfpms:
 
   - id: rpm
     package_name: razorpay
-    builds:
+    ids:
       - razorpay-linux-amd64
       - razorpay-linux-arm64
     vendor: Razorpay Software Private Limited
