@@ -101,7 +101,7 @@ scoop bucket add razorpay https://github.com/razorpay/scoop-razorpay-cli.git && 
    | x86-64 | rpm | [razorpay_linux_amd64.rpm](https://razorpay.com/cli/latest/razorpay_linux_amd64.rpm) |
    | ARM64 | rpm | [razorpay_linux_arm64.rpm](https://razorpay.com/cli/latest/razorpay_linux_arm64.rpm) |
 
-   Or download using curl:
+   Or download using curl. Each command saves the file under its published name; nothing is installed yet.
 
    **x86-64 (tar.gz):**
    ```bash
@@ -115,29 +115,25 @@ scoop bucket add razorpay https://github.com/razorpay/scoop-razorpay-cli.git && 
 
    **x86-64 (deb):**
    ```bash
-   curl -fsSL https://razorpay.com/cli/latest/razorpay_linux_amd64.deb -o /tmp/razorpay.deb \
-   && sudo dpkg -i /tmp/razorpay.deb
+   curl -fsSL -O https://razorpay.com/cli/latest/razorpay_linux_amd64.deb
    ```
 
    **ARM64 (deb):**
    ```bash
-   curl -fsSL https://razorpay.com/cli/latest/razorpay_linux_arm64.deb -o /tmp/razorpay.deb \
-   && sudo dpkg -i /tmp/razorpay.deb
+   curl -fsSL -O https://razorpay.com/cli/latest/razorpay_linux_arm64.deb
    ```
 
    **x86-64 (rpm):**
    ```bash
-   curl -fsSL https://razorpay.com/cli/latest/razorpay_linux_amd64.rpm -o /tmp/razorpay.rpm \
-   && sudo rpm -i /tmp/razorpay.rpm
+   curl -fsSL -O https://razorpay.com/cli/latest/razorpay_linux_amd64.rpm
    ```
 
    **ARM64 (rpm):**
    ```bash
-   curl -fsSL https://razorpay.com/cli/latest/razorpay_linux_arm64.rpm -o /tmp/razorpay.rpm \
-   && sudo rpm -i /tmp/razorpay.rpm
+   curl -fsSL -O https://razorpay.com/cli/latest/razorpay_linux_arm64.rpm
    ```
 
-2. Verify the checksum before installing. The manifest lists the versioned file name, so compare against the entry for your architecture and format.
+2. Verify the checksum of the file you downloaded before installing it. The manifest lists each file under its versioned name, for example `razorpay_1.0.10_linux_amd64.deb`; find the line for your architecture and format.
 
    ```bash
    curl -fsSL https://razorpay.com/cli/latest/razorpay-linux-checksums.txt
@@ -146,7 +142,7 @@ scoop bucket add razorpay https://github.com/razorpay/scoop-razorpay-cli.git && 
 
    The two SHA-256 values must match. If they do not, delete the download and do not continue.
 
-3. Install based on the format you downloaded.
+3. Install the verified file.
 
    For `tar.gz`:
 

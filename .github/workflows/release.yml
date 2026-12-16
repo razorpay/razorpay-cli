@@ -200,7 +200,10 @@ jobs:
 # Promote cli/<version>/ to cli/latest/.
 # Gated by the "cli-production" GitHub environment: configure it in repo
 # settings with required reviewers, and define AWS_ROLE_ARN there as an
-# environment secret scoped to a role that may write cli/latest/* only.
+# environment secret holding the publish role (razorpay-cli-github-actions-
+# publish-role: read on cli/*, write on cli/latest/* and cli/*/install.sh).
+# The repository-level AWS_ROLE_ARN stays the build role, which cannot write
+# cli/latest/*; environment secrets override it for this job only.
 # Runs only when all three build jobs succeeded (tag push) or when a
 # republish was requested (workflow_dispatch). Never runs on a cancelled run.
 # ---------------------------------------------------------------------------

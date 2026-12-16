@@ -3,8 +3,8 @@
 # open pull requests for review after a release.
 #
 # Usage:
-#   ./scripts/update-package-managers.sh           # auto-detects latest version from S3
-#   ./scripts/update-package-managers.sh 1.0.8     # explicit version override
+#   ./scripts/update-package-managers.sh           # uses the version currently in latest/
+#   ./scripts/update-package-managers.sh 1.0.8     # same, but fails unless latest/ is 1.0.8
 #
 # Prerequisites:
 #   - curl
@@ -21,22 +21,33 @@ HOMEBREW_REPO="git@github.com:razorpay/homebrew-razorpay-cli.git"
 SCOOP_REPO="git@github.com:razorpay/scoop-razorpay-cli.git"
 
 # ---------------------------------------------------------------------------
-# Resolve version — auto-detect from S3 or accept as argument
+# Resolve version
+#
+# Only cli/latest/ is served publicly, so the checksums this script can read
+# are always those of the current latest release. An explicit argument is
+# accepted as a guard (it must equal latest) but cannot select another version.
 # ---------------------------------------------------------------------------
-if [[ $# -ge 1 ]]; then
-  VERSION="$1"
-else
-  echo "==> Auto-detecting latest version from ${BASE_URL}/latest/version..."
-  VERSION=$(curl -fsSL "${BASE_URL}/latest/version")
-fi
+echo "==> Reading latest version from ${BASE_URL}/latest/version..."
+LATEST=$(curl -fsSL "${BASE_URL}/latest/version")
+LATEST_NUM="${LATEST#v}"
+LATEST_NUM="${LATEST_NUM//[[:space:]]/}"
 
-VERSION_NUM="${VERSION#v}"  # strip leading v if present
-VERSION_NUM="${VERSION_NUM//[[:space:]]/}"
-
-if [[ -z "${VERSION_NUM}" ]]; then
-  echo "ERROR: Could not determine version. Pass it manually: $0 <version>"
+if [[ -z "${LATEST_NUM}" ]]; then
+ if [[ -z "${LATEST_NUM}" ]]; then
+  echo "ERROR: Could not read ${BASE_URL}/latest/version."
   exit 1
 fi
+
+if [[ $# -ge 1 ]]; then
+  REQUESTED="${1#v}"
+  if [[ "${REQUESTED}" != "${LATEST_NUM}" ]]; then
+    echo "ERROR: Requested version ${REQUESTED} but latest/ currently serves ${LATEST_NUM}."
+    echo "       This script can only publish the version in latest/. Re-publish ${REQUESTED} to latest/ first."
+    exit 1
+  fi
+fi
+
+VERSION_NUM="${LATEST_NUM}"
 
 # The version is interpolated into a Ruby formula and a JSON manifest below.
 # Only strict semver is accepted so no other characters can reach those files.

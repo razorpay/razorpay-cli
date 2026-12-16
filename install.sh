@@ -38,45 +38,14 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 # ---------------------------------------------------------------------------
-# Resolve the published version (strict semver only)
-# ---------------------------------------------------------------------------
-VERSION="$(curl -fsSL "${BASE_URL}/version" | tr -d '[:space:]')"
-VERSION_NUM="${VERSION#v}"
-[[ "$VERSION_NUM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Published version '${VERSION}' is not a valid release version"
-
-# ---------------------------------------------------------------------------
-# Download archive and checksum manifest
-# ---------------------------------------------------------------------------
-ARCHIVE="${BINARY}_${OS_NAME}_${ARCH_NAME}.tar.gz"
-VERSIONED_ARCHIVE="${BINARY}_${VERSION_NUM}_${OS_NAME}_${ARCH_NAME}.tar.gz"
-CHECKSUMS="${BINARY}-${CHECKSUM_OS}-checksums.txt"
-
-echo "Downloading ${ARCHIVE} (${VERSION})..."
-curl -fsSL "${BASE_URL}/${ARCHIVE}"   -o "$TMP_DIR/$ARCHIVE"
-curl -fsSL "${BASE_URL}/${CHECKSUMS}" -o "$TMP_DIR/$CHECKSUMS"
-
-# ---------------------------------------------------------------------------
-# Verify the checksum manifest signature before trusting anything in it
+# Download and verify
+#
+# The signed checksum manifest is the source of truth: the version and the
+# expected hash both come from it, never from the mutable version marker.
+# A release promotion rewrites latest/ one object at a time, so one retry
+# covers the brief window where the archive and manifest can disagree.
 # ---------------------------------------------------------------------------
 command -v openssl >/dev/null 2>&1 || die "openssl is required to verify the release signature."
-
-echo "Verifying checksum manifest signature..."
-curl -fsSL "${BASE_URL}/${CHECKSUMS}.sig" -o "$TMP_DIR/$CHECKSUMS.sig" \
-  || die "Signature ${CHECKSUMS}.sig is not published for ${VERSION}. Refusing to install."
-printf '%s\n' "$RELEASE_SIGNING_PUBLIC_KEY" > "$TMP_DIR/release-signing-key.pub.pem"
-openssl dgst -sha256 \
-  -verify "$TMP_DIR/release-signing-key.pub.pem" \
-  -signature "$TMP_DIR/$CHECKSUMS.sig" \
-  "$TMP_DIR/$CHECKSUMS" >/dev/null 2>&1 \
-  || die "Signature verification failed for ${CHECKSUMS}. Refusing to install."
-
-# ---------------------------------------------------------------------------
-# Verify the archive checksum before touching its contents
-# ---------------------------------------------------------------------------
-echo "Verifying checksum..."
-EXPECTED="$(awk -v f="$VERSIONED_ARCHIVE" '$2 == f { print $1 }' "$TMP_DIR/$CHECKSUMS")"
-[[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || die "No checksum for ${VERSIONED_ARCHIVE} in ${CHECKSUMS}"
-
 if command -v sha256sum >/dev/null 2>&1; then
   SHA256_CMD=(sha256sum)
 elif command -v shasum >/dev/null 2>&1; then
@@ -84,8 +53,51 @@ elif command -v shasum >/dev/null 2>&1; then
 else
   die "Neither sha256sum nor shasum is available; cannot verify the download."
 fi
-( cd "$TMP_DIR" && echo "${EXPECTED}  ${ARCHIVE}" | "${SHA256_CMD[@]}" -c --quiet - ) \
-  || die "Checksum mismatch for ${ARCHIVE}. Refusing to install."
+
+ARCHIVE="${BINARY}_${OS_NAME}_${ARCH_NAME}.tar.gz"
+CHECKSUMS="${BINARY}-${CHECKSUM_OS}-checksums.txt"
+printf '%s\n' "$RELEASE_SIGNING_PUBLIC_KEY" > "$TMP_DIR/release-signing-key.pub.pem"
+
+# Returns 0 on success, 1 on a mismatch that a retry might fix, and exits on
+# anything that a retry cannot fix (bad signature, missing tooling).
+fetch_and_verify() {
+  rm -f "$TMP_DIR/$CHECKSUMS" "$TMP_DIR/$CHECKSUMS.sig" "$TMP_DIR/$ARCHIVE"
+
+  echo "Downloading checksum manifest..."
+  curl -fsSL "${BASE_URL}/${CHECKSUMS}"     -o "$TMP_DIR/$CHECKSUMS"     || return 1
+  curl -fsSL "${BASE_URL}/${CHECKSUMS}.sig" -o "$TMP_DIR/$CHECKSUMS.sig" \
+    || die "Signature ${CHECKSUMS}.sig is not published. Refusing to install."
+
+  echo "Verifying checksum manifest signature..."
+  openssl dgst -sha256 \
+    -verify "$TMP_DIR/release-signing-key.pub.pem" \
+    -signature "$TMP_DIR/$CHECKSUMS.sig" \
+    "$TMP_DIR/$CHECKSUMS" >/dev/null 2>&1 \
+    || die "Signature verification failed for ${CHECKSUMS}. Refusing to install."
+
+  # Find this platform's entry; the file name carries the version.
+  local entry
+  entry="$(awk -v os="$OS_NAME" -v arch="$ARCH_NAME" \
+    '$2 ~ ("^razorpay_[0-9]+\\.[0-9]+\\.[0-9]+_" os "_" arch "\\.tar\\.gz$") { print; exit }' \
+    "$TMP_DIR/$CHECKSUMS")"
+  [ -n "$entry" ] || die "No entry for ${OS_NAME}/${ARCH_NAME} in signed ${CHECKSUMS}."
+  EXPECTED="${entry%% *}"
+  VERSIONED_ARCHIVE="${entry##* }"
+  VERSION="v${VERSIONED_ARCHIVE#razorpay_}"; VERSION="${VERSION%%_*}"
+  [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || die "Malformed checksum for ${VERSIONED_ARCHIVE} in ${CHECKSUMS}."
+
+  echo "Downloading ${ARCHIVE} (${VERSION})..."
+  curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "$TMP_DIR/$ARCHIVE" || return 1
+
+  echo "Verifying checksum..."
+  ( cd "$TMP_DIR" && echo "${EXPECTED}  ${ARCHIVE}" | "${SHA256_CMD[@]}" -c --quiet - ) >/dev/null 2>&1
+}
+
+if ! fetch_and_verify; then
+  echo "Download did not match the signed manifest; a release may be in progress. Retrying in 10s..."
+  sleep 10
+  fetch_and_verify || die "Checksum mismatch for ${ARCHIVE}. Refusing to install."
+fi
 
 # ---------------------------------------------------------------------------
 # Extract and install
