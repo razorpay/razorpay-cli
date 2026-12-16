@@ -3,8 +3,8 @@
 # open pull requests for review after a release.
 #
 # Usage:
-#   ./scripts/update-package-managers.sh           # auto-detects latest version from S3
-#   ./scripts/update-package-managers.sh 1.0.8     # explicit version override
+#   ./scripts/update-package-managers.sh           # uses the version currently in latest/
+#   ./scripts/update-package-managers.sh 1.0.8     # same, but fails unless latest/ is 1.0.8
 #
 # Prerequisites:
 #   - curl
@@ -21,19 +21,37 @@ HOMEBREW_REPO="git@github.com:razorpay/homebrew-razorpay-cli.git"
 SCOOP_REPO="git@github.com:razorpay/scoop-razorpay-cli.git"
 
 # ---------------------------------------------------------------------------
-# Resolve version — auto-detect from S3 or accept as argument
+# Resolve version
+#
+# Only cli/latest/ is served publicly, so the checksums this script can read
+# are always those of the current latest release. An explicit argument is
+# accepted as a guard (it must equal latest) but cannot select another version.
 # ---------------------------------------------------------------------------
-if [[ $# -ge 1 ]]; then
-  VERSION="$1"
-else
-  echo "==> Auto-detecting latest version from ${BASE_URL}/latest/version..."
-  VERSION=$(curl -fsSL "${BASE_URL}/latest/version")
+echo "==> Reading latest version from ${BASE_URL}/latest/version..."
+LATEST=$(curl -fsSL "${BASE_URL}/latest/version")
+LATEST_NUM="${LATEST#v}"
+LATEST_NUM="${LATEST_NUM//[[:space:]]/}"
+
+if [[ -z "${LATEST_NUM}" ]]; then
+  echo "ERROR: Could not read ${BASE_URL}/latest/version."
+  exit 1
 fi
 
-VERSION_NUM="${VERSION#v}"  # strip leading v if present
+if [[ $# -ge 1 ]]; then
+  REQUESTED="${1#v}"
+  if [[ "${REQUESTED}" != "${LATEST_NUM}" ]]; then
+    echo "ERROR: Requested version ${REQUESTED} but latest/ currently serves ${LATEST_NUM}."
+    echo "       This script can only publish the version in latest/. Re-publish ${REQUESTED} to latest/ first."
+    exit 1
+  fi
+fi
 
-if [[ -z "${VERSION_NUM}" ]]; then
-  echo "ERROR: Could not determine version. Pass it manually: $0 <version>"
+VERSION_NUM="${LATEST_NUM}"
+
+# The version is interpolated into a Ruby formula and a JSON manifest below.
+# Only strict semver is accepted so no other characters can reach those files.
+if ! [[ "${VERSION_NUM}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "ERROR: Version '${VERSION_NUM}' is not strict semver (MAJOR.MINOR.PATCH)."
   exit 1
 fi
 
@@ -52,9 +70,16 @@ curl -fsSL "${BASE_URL}/latest/razorpay-windows-checksums.txt" -o "${TMPDIR}/win
 # ---------------------------------------------------------------------------
 # Extract SHA256 hashes
 # ---------------------------------------------------------------------------
+# Exact match on the versioned file name; the result must be a 64-hex SHA-256
+# because it is interpolated into the formula and manifest below.
 get_sha() {
-  local file="$1" checksums="$2"
-  grep "${file}" "${checksums}" | awk '{print $1}'
+  local file="razorpay_${VERSION_NUM}_$1" checksums="$2" sha
+  sha=$(awk -v f="${file}" '$2 == f { print $1 }' "${checksums}")
+  if ! [[ "${sha}" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "ERROR: No valid SHA-256 for ${file} in ${checksums}" >&2
+    exit 1
+  fi
+  printf '%s' "${sha}"
 }
 
 MAC_ARM64_SHA=$(get_sha "mac-os_arm64.tar.gz" "${TMPDIR}/mac-checksums.txt")

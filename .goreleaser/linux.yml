@@ -78,7 +78,7 @@ blobs:
 nfpms:
   - id: deb
     package_name: razorpay
-    builds:
+    ids:
       - razorpay-linux-amd64
       - razorpay-linux-arm64
     vendor: Razorpay Software Private Limited
@@ -94,7 +94,7 @@ nfpms:
 
   - id: rpm
     package_name: razorpay
-    builds:
+    ids:
       - razorpay-linux-amd64
       - razorpay-linux-arm64
     vendor: Razorpay Software Private Limited

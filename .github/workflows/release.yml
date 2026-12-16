@@ -1,6 +1,12 @@
 name: Release
-# Builds binaries and uploads them to the non-prod S3 bucket.
-# To promote a validated version to prod, run the "Promote to Production" workflow manually.
+# Tag push (v*): builds binaries on all platforms, signs each checksum manifest
+# with the release signing key (secret RELEASE_SIGNING_KEY; public half in
+# release-signing-key.pub.pem and embedded in install.sh), uploads to
+# cli/<version>/ in S3, then - after approval in the
+# "cli-production" environment - copies the versioned artifacts to cli/latest/.
+#
+# workflow_dispatch: re-publishes an already built cli/<version>/ to cli/latest/.
+# Build jobs are skipped; only publish-latest runs, still behind the environment gate.
 
 on:
   push:
@@ -9,9 +15,9 @@ on:
   workflow_dispatch:
     inputs:
       republish_version:
-        description: 'Re-publish a specific version to latest/ (e.g. 1.0.1). Skips build jobs and runs publish-latest only.'
-        required: false
-        default: ''
+        description: 'Re-publish an already built version to latest/ (semver only, e.g. 1.0.1). Skips build jobs and runs publish-latest only.'
+        required: true
+        type: string
 
 # ---------------------------------------------------------------------------
 # macOS — binary archives
@@ -20,6 +26,7 @@ jobs:
   release-mac:
     name: Release (macOS)
     runs-on: macos-latest
+    if: github.event_name == 'push'
     permissions:
       id-token: write   # required for OIDC token request
       contents: read
@@ -47,7 +54,34 @@ jobs:
           args: release --config .goreleaser/mac.yml --clean --skip=validate
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0-next' }}
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+
+      - name: Sign and upload checksum manifest
+        shell: bash
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          REF_NAME: ${{ github.ref_name }}
+          MANIFEST: dist/razorpay-mac-checksums.txt
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY="$RUNNER_TEMP/release-signing-key.pem"
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$KEY"
+          openssl dgst -sha256 -sign "$KEY" -out "$MANIFEST.sig" "$MANIFEST"
+          rm -f "$KEY"
+          # The public key embedded in install.sh must match the committed
+          # release-signing-key.pub.pem, and must verify what this run signed,
+          # so the installer is guaranteed to accept it.
+          tr -d '\r' < install.sh \
+            | sed -n "/^RELEASE_SIGNING_PUBLIC_KEY='/,/^-----END PUBLIC KEY-----'/p" \
+            | sed "s/^RELEASE_SIGNING_PUBLIC_KEY='//; s/'$//" > "$RUNNER_TEMP/embedded.pub.pem"
+          tr -d '\r' < release-signing-key.pub.pem | diff - "$RUNNER_TEMP/embedded.pub.pem"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/embedded.pub.pem" \
+            -signature "$MANIFEST.sig" "$MANIFEST"
+          aws s3 cp "$MANIFEST.sig" \
+            "s3://rzp-1415-prod-docs-website/cli/${REF_NAME#v}/razorpay-mac-checksums.txt.sig" \
+            --content-type application/octet-stream --region ap-south-1
 
 # ---------------------------------------------------------------------------
 # Linux — binary archives + .deb + .rpm packages
@@ -55,6 +89,7 @@ jobs:
   release-linux:
     name: Release (Linux)
     runs-on: ubuntu-latest
+    if: github.event_name == 'push'
     permissions:
       id-token: write
       contents: read
@@ -82,7 +117,34 @@ jobs:
           args: release --config .goreleaser/linux.yml --clean --skip=validate
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0-next' }}
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+
+      - name: Sign and upload checksum manifest
+        shell: bash
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          REF_NAME: ${{ github.ref_name }}
+          MANIFEST: dist/razorpay-linux-checksums.txt
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY="$RUNNER_TEMP/release-signing-key.pem"
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$KEY"
+          openssl dgst -sha256 -sign "$KEY" -out "$MANIFEST.sig" "$MANIFEST"
+          rm -f "$KEY"
+          # The public key embedded in install.sh must match the committed
+          # release-signing-key.pub.pem, and must verify what this run signed,
+          # so the installer is guaranteed to accept it.
+          tr -d '\r' < install.sh \
+            | sed -n "/^RELEASE_SIGNING_PUBLIC_KEY='/,/^-----END PUBLIC KEY-----'/p" \
+            | sed "s/^RELEASE_SIGNING_PUBLIC_KEY='//; s/'$//" > "$RUNNER_TEMP/embedded.pub.pem"
+          tr -d '\r' < release-signing-key.pub.pem | diff - "$RUNNER_TEMP/embedded.pub.pem"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/embedded.pub.pem" \
+            -signature "$MANIFEST.sig" "$MANIFEST"
+          aws s3 cp "$MANIFEST.sig" \
+            "s3://rzp-1415-prod-docs-website/cli/${REF_NAME#v}/razorpay-linux-checksums.txt.sig" \
+            --content-type application/octet-stream --region ap-south-1
 
 # ---------------------------------------------------------------------------
 # Windows — binary zip archives
@@ -90,6 +152,7 @@ jobs:
   release-windows:
     name: Release (Windows)
     runs-on: windows-latest
+    if: github.event_name == 'push'
     permissions:
       id-token: write
       contents: read
@@ -117,24 +180,96 @@ jobs:
           args: release --config .goreleaser/windows.yml --clean --skip=validate
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0-next' }}
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+
+      - name: Sign and upload checksum manifest
+        shell: bash
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          REF_NAME: ${{ github.ref_name }}
+          MANIFEST: dist/razorpay-windows-checksums.txt
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY="$RUNNER_TEMP/release-signing-key.pem"
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$KEY"
+          openssl dgst -sha256 -sign "$KEY" -out "$MANIFEST.sig" "$MANIFEST"
+          rm -f "$KEY"
+          # The public key embedded in install.sh must match the committed
+          # release-signing-key.pub.pem, and must verify what this run signed,
+          # so the installer is guaranteed to accept it.
+          tr -d '\r' < install.sh \
+            | sed -n "/^RELEASE_SIGNING_PUBLIC_KEY='/,/^-----END PUBLIC KEY-----'/p" \
+            | sed "s/^RELEASE_SIGNING_PUBLIC_KEY='//; s/'$//" > "$RUNNER_TEMP/embedded.pub.pem"
+          tr -d '\r' < release-signing-key.pub.pem | diff - "$RUNNER_TEMP/embedded.pub.pem"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/embedded.pub.pem" \
+            -signature "$MANIFEST.sig" "$MANIFEST"
+          aws s3 cp "$MANIFEST.sig" \
+            "s3://rzp-1415-prod-docs-website/cli/${REF_NAME#v}/razorpay-windows-checksums.txt.sig" \
+            --content-type application/octet-stream --region ap-south-1
 
 # ---------------------------------------------------------------------------
-# Write latest version marker to S3 — runs after all platform jobs succeed
+# Promote cli/<version>/ to cli/latest/.
+# Gated by the "cli-production" GitHub environment: configure it in repo
+# settings with required reviewers, and define AWS_ROLE_ARN there as an
+# environment secret holding the publish role (razorpay-cli-github-actions-
+# publish-role: read on cli/*, write on cli/latest/* and cli/*/install.sh).
+# The repository-level AWS_ROLE_ARN stays the build role, which cannot write
+# cli/latest/*; environment secrets override it for this job only.
+# Runs only when all three build jobs succeeded (tag push) or when a
+# republish was requested (workflow_dispatch). Never runs on a cancelled run.
 # ---------------------------------------------------------------------------
   publish-latest:
     name: Publish latest marker and install script
     runs-on: ubuntu-latest
+    environment: cli-production
     needs:
       - release-mac
       - release-linux
       - release-windows
-    if: ${{ always() && (needs.release-mac.result == 'success' || github.event.inputs.republish_version != '') }}
+    if: >-
+      ${{ !cancelled() && (
+            (github.event_name == 'push'
+              && needs.release-mac.result == 'success'
+              && needs.release-linux.result == 'success'
+              && needs.release-windows.result == 'success')
+            || (github.event_name == 'workflow_dispatch'
+              && inputs.republish_version != '')
+          ) }}
     permissions:
       id-token: write
       contents: read
+    env:
+      BUCKET: rzp-1415-prod-docs-website
+      REGION: ap-south-1
     steps:
       - uses: actions/checkout@v4
+
+      - name: Resolve and validate version
+        id: version
+        # Workflow inputs are untrusted. They are read through the environment
+        # (never expanded into the script text) and must match strict semver.
+        env:
+          REPUBLISH_VERSION: ${{ inputs.republish_version }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            VERSION_NUM="${REPUBLISH_VERSION#v}"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            VERSION_NUM="${REF_NAME#v}"
+          else
+            echo "::error::publish-latest only runs for tag pushes or explicit republish requests"
+            exit 1
+          fi
+          if ! [[ "$VERSION_NUM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version '$VERSION_NUM' is not strict semver (MAJOR.MINOR.PATCH)"
+            exit 1
+          fi
+          echo "version_num=$VERSION_NUM" >> "$GITHUB_OUTPUT"
 
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
@@ -142,54 +277,73 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ap-south-1
 
-      - name: Write latest file and install script to S3
+      - name: Verify every artifact exists for the version
+        env:
+          VERSION_NUM: ${{ steps.version.outputs.version_num }}
         run: |
-          if [ -n "${{ github.event.inputs.republish_version }}" ]; then
-            VERSION="v${{ github.event.inputs.republish_version }}"
-          elif [ "${{ github.ref_type }}" = "tag" ]; then
-            VERSION="${GITHUB_REF_NAME}"
-          else
-            VERSION="v0.0.0-next"
-          fi
-          VERSION_NUM="${VERSION#v}"
-          BUCKET="rzp-1415-prod-docs-website"
-          REGION="ap-south-1"
+          set -euo pipefail
+          missing=0
+          for key in \
+            "razorpay_${VERSION_NUM}_mac-os_arm64.tar.gz" \
+            "razorpay_${VERSION_NUM}_mac-os_x86_64.tar.gz" \
+            "razorpay_${VERSION_NUM}_linux_x86_64.tar.gz" \
+            "razorpay_${VERSION_NUM}_linux_arm64.tar.gz" \
+            "razorpay_${VERSION_NUM}_linux_amd64.deb" \
+            "razorpay_${VERSION_NUM}_linux_arm64.deb" \
+            "razorpay_${VERSION_NUM}_linux_amd64.rpm" \
+            "razorpay_${VERSION_NUM}_linux_arm64.rpm" \
+            "razorpay_${VERSION_NUM}_windows_x86_64.zip" \
+            "razorpay_${VERSION_NUM}_windows_i386.zip" \
+            "razorpay-mac-checksums.txt"     "razorpay-mac-checksums.txt.sig" \
+            "razorpay-linux-checksums.txt"   "razorpay-linux-checksums.txt.sig" \
+            "razorpay-windows-checksums.txt" "razorpay-windows-checksums.txt.sig"
+          do
+            if ! aws s3api head-object --bucket "$BUCKET" --key "cli/${VERSION_NUM}/${key}" --region "$REGION" >/dev/null 2>&1; then
+              echo "::error::missing s3://${BUCKET}/cli/${VERSION_NUM}/${key}"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
 
-          # Write version marker and install script
-          echo "${VERSION}" | aws s3 cp - \
-            s3://${BUCKET}/cli/latest/version \
-            --content-type text/plain \
-            --region ${REGION}
-
-          aws s3 cp install.sh \
-            s3://${BUCKET}/cli/${VERSION_NUM}/install.sh \
-            --content-type text/x-shellscript \
-            --region ${REGION}
-
-          aws s3 cp install.sh \
-            s3://${BUCKET}/cli/latest/install.sh \
-            --content-type text/x-shellscript \
-            --region ${REGION}
-
-          # Copy versioned artifacts to latest/ folder with version stripped from filename
+      - name: Copy versioned artifacts to latest/
+        env:
+          VERSION_NUM: ${{ steps.version.outputs.version_num }}
+        run: |
+          set -euo pipefail
+          SRC="s3://${BUCKET}/cli/${VERSION_NUM}"
+          DST="s3://${BUCKET}/cli/latest"
           # --metadata-directive REPLACE prevents GoReleaser's Content-Disposition (versioned filename) from being inherited
+          promote() { aws s3 cp "$SRC/$1" "$DST/$2" --region "$REGION" --metadata-directive REPLACE --content-type "$3"; }
+
           # macOS
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay_${VERSION_NUM}_mac-os_arm64.tar.gz   s3://${BUCKET}/cli/latest/razorpay_mac-os_arm64.tar.gz   --region ${REGION} --metadata-directive REPLACE --content-type application/gzip
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay_${VERSION_NUM}_mac-os_x86_64.tar.gz  s3://${BUCKET}/cli/latest/razorpay_mac-os_x86_64.tar.gz  --region ${REGION} --metadata-directive REPLACE --content-type application/gzip
+          promote "razorpay_${VERSION_NUM}_mac-os_arm64.tar.gz"  razorpay_mac-os_arm64.tar.gz  application/gzip
+          promote "razorpay_${VERSION_NUM}_mac-os_x86_64.tar.gz" razorpay_mac-os_x86_64.tar.gz application/gzip
 
           # Linux
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay_${VERSION_NUM}_linux_x86_64.tar.gz   s3://${BUCKET}/cli/latest/razorpay_linux_x86_64.tar.gz   --region ${REGION} --metadata-directive REPLACE --content-type application/gzip
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay_${VERSION_NUM}_linux_arm64.tar.gz    s3://${BUCKET}/cli/latest/razorpay_linux_arm64.tar.gz    --region ${REGION} --metadata-directive REPLACE --content-type application/gzip
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay_${VERSION_NUM}_linux_amd64.deb       s3://${BUCKET}/cli/latest/razorpay_linux_amd64.deb       --region ${REGION} --metadata-directive REPLACE --content-type application/vnd.debian.binary-package
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay_${VERSION_NUM}_linux_arm64.deb       s3://${BUCKET}/cli/latest/razorpay_linux_arm64.deb       --region ${REGION} --metadata-directive REPLACE --content-type application/vnd.debian.binary-package
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay_${VERSION_NUM}_linux_amd64.rpm       s3://${BUCKET}/cli/latest/razorpay_linux_amd64.rpm       --region ${REGION} --metadata-directive REPLACE --content-type application/x-rpm
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay_${VERSION_NUM}_linux_arm64.rpm       s3://${BUCKET}/cli/latest/razorpay_linux_arm64.rpm       --region ${REGION} --metadata-directive REPLACE --content-type application/x-rpm
+          promote "razorpay_${VERSION_NUM}_linux_x86_64.tar.gz" razorpay_linux_x86_64.tar.gz application/gzip
+          promote "razorpay_${VERSION_NUM}_linux_arm64.tar.gz"  razorpay_linux_arm64.tar.gz  application/gzip
+          promote "razorpay_${VERSION_NUM}_linux_amd64.deb"     razorpay_linux_amd64.deb     application/vnd.debian.binary-package
+          promote "razorpay_${VERSION_NUM}_linux_arm64.deb"     razorpay_linux_arm64.deb     application/vnd.debian.binary-package
+          promote "razorpay_${VERSION_NUM}_linux_amd64.rpm"     razorpay_linux_amd64.rpm     application/x-rpm
+          promote "razorpay_${VERSION_NUM}_linux_arm64.rpm"     razorpay_linux_arm64.rpm     application/x-rpm
 
           # Windows
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay_${VERSION_NUM}_windows_x86_64.zip    s3://${BUCKET}/cli/latest/razorpay_windows_x86_64.zip    --region ${REGION} --metadata-directive REPLACE --content-type application/zip
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay_${VERSION_NUM}_windows_i386.zip      s3://${BUCKET}/cli/latest/razorpay_windows_i386.zip      --region ${REGION} --metadata-directive REPLACE --content-type application/zip
+          promote "razorpay_${VERSION_NUM}_windows_x86_64.zip" razorpay_windows_x86_64.zip application/zip
+          promote "razorpay_${VERSION_NUM}_windows_i386.zip"   razorpay_windows_i386.zip   application/zip
 
-          # Checksums
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay-mac-checksums.txt     s3://${BUCKET}/cli/latest/razorpay-mac-checksums.txt     --region ${REGION} --metadata-directive REPLACE --content-type text/plain
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay-linux-checksums.txt   s3://${BUCKET}/cli/latest/razorpay-linux-checksums.txt   --region ${REGION} --metadata-directive REPLACE --content-type text/plain
-          aws s3 cp s3://${BUCKET}/cli/${VERSION_NUM}/razorpay-windows-checksums.txt s3://${BUCKET}/cli/latest/razorpay-windows-checksums.txt --region ${REGION} --metadata-directive REPLACE --content-type text/plain
+          # Checksum manifests plus their signatures
+          for os in mac linux windows; do
+            promote "razorpay-${os}-checksums.txt"     "razorpay-${os}-checksums.txt"     text/plain
+            promote "razorpay-${os}-checksums.txt.sig" "razorpay-${os}-checksums.txt.sig" application/octet-stream
+          done
+
+      - name: Write install script and version marker
+        # The version marker is written last so that a partially copied
+        # latest/ never advertises a version whose files are not all present.
+        env:
+          VERSION_NUM: ${{ steps.version.outputs.version_num }}
+        run: |
+          set -euo pipefail
+          aws s3 cp install.sh "s3://${BUCKET}/cli/${VERSION_NUM}/install.sh" --content-type text/x-shellscript --region "$REGION"
+          aws s3 cp install.sh "s3://${BUCKET}/cli/latest/install.sh"         --content-type text/x-shellscript --region "$REGION"
+          printf 'v%s\n' "$VERSION_NUM" | aws s3 cp - "s3://${BUCKET}/cli/latest/version" --content-type text/plain --region "$REGION"
