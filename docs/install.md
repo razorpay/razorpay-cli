@@ -17,7 +17,7 @@ Run the install script to automatically detect your OS and architecture, downloa
 curl -fsSL https://razorpay.com/cli/latest/install.sh | bash
 ```
 
-The script verifies the checksum manifest against the Razorpay CLI release signing key (embedded in the script) using `openssl`, then verifies the archive against that manifest. It refuses to install if either check fails.
+The script needs `curl`, `tar`, `openssl`, and `sha256sum` or `shasum`, all of which ship with macOS and mainstream Linux distributions. It verifies the checksum manifest against the Razorpay CLI release signing key using `openssl`, then verifies the archive against that manifest, and refuses to install if either check fails. The key embedded in the script can be compared with [`release-signing-key.pub.pem`](https://github.com/razorpay/razorpay-cli/blob/master/release-signing-key.pub.pem) in the repository.
 
 ### Homebrew (macOS)
 

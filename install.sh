@@ -8,7 +8,9 @@ BASE_URL="${RAZORPAY_CLI_BASE_URL:-https://razorpay.com/cli/latest}"
 # Public half of the release signing key. The release workflow signs each
 # checksum manifest with the matching private key (GitHub secret
 # RELEASE_SIGNING_KEY); this installer refuses anything it cannot verify.
-# Rotating the key means updating this block and the secret together.
+# The same key is committed as release-signing-key.pub.pem in
+# github.com/razorpay/razorpay-cli so this copy can be checked against it.
+# Rotating the key means updating both files and the secret together.
 RELEASE_SIGNING_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1BpFG59voMtnct8xI1Czup45Ypo5
 1u6ADj1Wq81GUNgjUgGXP1RkVi1c0k5fNgHyggHD7iqcAb0wwDaJL5ymiw==

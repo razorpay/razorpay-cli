@@ -1,7 +1,8 @@
 name: Release
 # Tag push (v*): builds binaries on all platforms, signs each checksum manifest
-# with the release signing key (secret RELEASE_SIGNING_KEY; public half embedded
-# in install.sh), uploads to cli/<version>/ in S3, then - after approval in the
+# with the release signing key (secret RELEASE_SIGNING_KEY; public half in
+# release-signing-key.pub.pem and embedded in install.sh), uploads to
+# cli/<version>/ in S3, then - after approval in the
 # "cli-production" environment - copies the versioned artifacts to cli/latest/.
 #
 # workflow_dispatch: re-publishes an already built cli/<version>/ to cli/latest/.
@@ -65,14 +66,18 @@ jobs:
           set -euo pipefail
           umask 077
           KEY="$RUNNER_TEMP/release-signing-key.pem"
+          trap 'rm -f "$KEY"' EXIT
           printf '%s\n' "$RELEASE_SIGNING_KEY" > "$KEY"
           openssl dgst -sha256 -sign "$KEY" -out "$MANIFEST.sig" "$MANIFEST"
           rm -f "$KEY"
-          # Verify with the public key embedded in install.sh so the installer
-          # is guaranteed to accept what this run signed.
-          sed -n "/^RELEASE_SIGNING_PUBLIC_KEY='/,/^-----END PUBLIC KEY-----'/p" install.sh \
-            | sed "s/^RELEASE_SIGNING_PUBLIC_KEY='//; s/'$//" > "$RUNNER_TEMP/release-signing-key.pub.pem"
-          openssl dgst -sha256 -verify "$RUNNER_TEMP/release-signing-key.pub.pem" \
+          # The public key embedded in install.sh must match the committed
+          # release-signing-key.pub.pem, and must verify what this run signed,
+          # so the installer is guaranteed to accept it.
+          tr -d '\r' < install.sh \
+            | sed -n "/^RELEASE_SIGNING_PUBLIC_KEY='/,/^-----END PUBLIC KEY-----'/p" \
+            | sed "s/^RELEASE_SIGNING_PUBLIC_KEY='//; s/'$//" > "$RUNNER_TEMP/embedded.pub.pem"
+          tr -d '\r' < release-signing-key.pub.pem | diff - "$RUNNER_TEMP/embedded.pub.pem"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/embedded.pub.pem" \
             -signature "$MANIFEST.sig" "$MANIFEST"
           aws s3 cp "$MANIFEST.sig" \
             "s3://rzp-1415-prod-docs-website/cli/${REF_NAME#v}/razorpay-mac-checksums.txt.sig" \
@@ -124,14 +129,18 @@ jobs:
           set -euo pipefail
           umask 077
           KEY="$RUNNER_TEMP/release-signing-key.pem"
+          trap 'rm -f "$KEY"' EXIT
           printf '%s\n' "$RELEASE_SIGNING_KEY" > "$KEY"
           openssl dgst -sha256 -sign "$KEY" -out "$MANIFEST.sig" "$MANIFEST"
           rm -f "$KEY"
-          # Verify with the public key embedded in install.sh so the installer
-          # is guaranteed to accept what this run signed.
-          sed -n "/^RELEASE_SIGNING_PUBLIC_KEY='/,/^-----END PUBLIC KEY-----'/p" install.sh \
-            | sed "s/^RELEASE_SIGNING_PUBLIC_KEY='//; s/'$//" > "$RUNNER_TEMP/release-signing-key.pub.pem"
-          openssl dgst -sha256 -verify "$RUNNER_TEMP/release-signing-key.pub.pem" \
+          # The public key embedded in install.sh must match the committed
+          # release-signing-key.pub.pem, and must verify what this run signed,
+          # so the installer is guaranteed to accept it.
+          tr -d '\r' < install.sh \
+            | sed -n "/^RELEASE_SIGNING_PUBLIC_KEY='/,/^-----END PUBLIC KEY-----'/p" \
+            | sed "s/^RELEASE_SIGNING_PUBLIC_KEY='//; s/'$//" > "$RUNNER_TEMP/embedded.pub.pem"
+          tr -d '\r' < release-signing-key.pub.pem | diff - "$RUNNER_TEMP/embedded.pub.pem"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/embedded.pub.pem" \
             -signature "$MANIFEST.sig" "$MANIFEST"
           aws s3 cp "$MANIFEST.sig" \
             "s3://rzp-1415-prod-docs-website/cli/${REF_NAME#v}/razorpay-linux-checksums.txt.sig" \
@@ -183,14 +192,18 @@ jobs:
           set -euo pipefail
           umask 077
           KEY="$RUNNER_TEMP/release-signing-key.pem"
+          trap 'rm -f "$KEY"' EXIT
           printf '%s\n' "$RELEASE_SIGNING_KEY" > "$KEY"
           openssl dgst -sha256 -sign "$KEY" -out "$MANIFEST.sig" "$MANIFEST"
           rm -f "$KEY"
-          # Verify with the public key embedded in install.sh so the installer
-          # is guaranteed to accept what this run signed.
-          sed -n "/^RELEASE_SIGNING_PUBLIC_KEY='/,/^-----END PUBLIC KEY-----'/p" install.sh \
-            | sed "s/^RELEASE_SIGNING_PUBLIC_KEY='//; s/'$//" > "$RUNNER_TEMP/release-signing-key.pub.pem"
-          openssl dgst -sha256 -verify "$RUNNER_TEMP/release-signing-key.pub.pem" \
+          # The public key embedded in install.sh must match the committed
+          # release-signing-key.pub.pem, and must verify what this run signed,
+          # so the installer is guaranteed to accept it.
+          tr -d '\r' < install.sh \
+            | sed -n "/^RELEASE_SIGNING_PUBLIC_KEY='/,/^-----END PUBLIC KEY-----'/p" \
+            | sed "s/^RELEASE_SIGNING_PUBLIC_KEY='//; s/'$//" > "$RUNNER_TEMP/embedded.pub.pem"
+          tr -d '\r' < release-signing-key.pub.pem | diff - "$RUNNER_TEMP/embedded.pub.pem"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/embedded.pub.pem" \
             -signature "$MANIFEST.sig" "$MANIFEST"
           aws s3 cp "$MANIFEST.sig" \
             "s3://rzp-1415-prod-docs-website/cli/${REF_NAME#v}/razorpay-windows-checksums.txt.sig" \
