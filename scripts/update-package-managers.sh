@@ -33,7 +33,6 @@ LATEST_NUM="${LATEST#v}"
 LATEST_NUM="${LATEST_NUM//[[:space:]]/}"
 
 if [[ -z "${LATEST_NUM}" ]]; then
- if [[ -z "${LATEST_NUM}" ]]; then
   echo "ERROR: Could not read ${BASE_URL}/latest/version."
   exit 1
 fi

@@ -60,22 +60,25 @@ ARCHIVE="${BINARY}_${OS_NAME}_${ARCH_NAME}.tar.gz"
 CHECKSUMS="${BINARY}-${CHECKSUM_OS}-checksums.txt"
 printf '%s\n' "$RELEASE_SIGNING_PUBLIC_KEY" > "$TMP_DIR/release-signing-key.pub.pem"
 
-# Returns 0 on success, 1 on a mismatch that a retry might fix, and exits on
-# anything that a retry cannot fix (bad signature, missing tooling).
+# Returns 0 on success and 1 on any failure a retry might fix: the manifest,
+# its signature and the archive are separate objects, so during a promotion
+# they can briefly disagree. FAILURE records why, for the final error.
+FAILURE=""
 fetch_and_verify() {
   rm -f "$TMP_DIR/$CHECKSUMS" "$TMP_DIR/$CHECKSUMS.sig" "$TMP_DIR/$ARCHIVE"
 
   echo "Downloading checksum manifest..."
-  curl -fsSL "${BASE_URL}/${CHECKSUMS}"     -o "$TMP_DIR/$CHECKSUMS"     || return 1
+  curl -fsSL "${BASE_URL}/${CHECKSUMS}" -o "$TMP_DIR/$CHECKSUMS" \
+    || { FAILURE="Could not download ${CHECKSUMS}."; return 1; }
   curl -fsSL "${BASE_URL}/${CHECKSUMS}.sig" -o "$TMP_DIR/$CHECKSUMS.sig" \
-    || die "Signature ${CHECKSUMS}.sig is not published. Refusing to install."
+    || { FAILURE="Signature ${CHECKSUMS}.sig is not published."; return 1; }
 
   echo "Verifying checksum manifest signature..."
   openssl dgst -sha256 \
     -verify "$TMP_DIR/release-signing-key.pub.pem" \
     -signature "$TMP_DIR/$CHECKSUMS.sig" \
     "$TMP_DIR/$CHECKSUMS" >/dev/null 2>&1 \
-    || die "Signature verification failed for ${CHECKSUMS}. Refusing to install."
+    || { FAILURE="Signature verification failed for ${CHECKSUMS}."; return 1; }
 
   # Find this platform's entry; the file name carries the version.
   local entry
@@ -89,16 +92,18 @@ fetch_and_verify() {
   [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || die "Malformed checksum for ${VERSIONED_ARCHIVE} in ${CHECKSUMS}."
 
   echo "Downloading ${ARCHIVE} (${VERSION})..."
-  curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "$TMP_DIR/$ARCHIVE" || return 1
+  curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "$TMP_DIR/$ARCHIVE" \
+    || { FAILURE="Could not download ${ARCHIVE}."; return 1; }
 
   echo "Verifying checksum..."
-  ( cd "$TMP_DIR" && echo "${EXPECTED}  ${ARCHIVE}" | "${SHA256_CMD[@]}" -c --quiet - ) >/dev/null 2>&1
+  ( cd "$TMP_DIR" && echo "${EXPECTED}  ${ARCHIVE}" | "${SHA256_CMD[@]}" -c --quiet - ) >/dev/null 2>&1 \
+    || { FAILURE="Checksum mismatch for ${ARCHIVE}."; return 1; }
 }
 
 if ! fetch_and_verify; then
-  echo "Download did not match the signed manifest; a release may be in progress. Retrying in 10s..."
+  echo "${FAILURE} A release may be in progress. Retrying in 10s..."
   sleep 10
-  fetch_and_verify || die "Checksum mismatch for ${ARCHIVE}. Refusing to install."
+  fetch_and_verify || die "${FAILURE} Refusing to install."
 fi
 
 # ---------------------------------------------------------------------------
