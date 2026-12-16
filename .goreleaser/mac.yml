@@ -66,22 +66,6 @@ changelog:
 snapshot:
   version_template: "{{ .Version }}-next"
 
-# Sign the checksum manifest with Sigstore keyless signing. The certificate
-# binds the signature to this repository's release workflow identity on a v*
-# tag (GitHub OIDC), so installers can verify without a long-lived key.
-# Requires cosign on PATH (sigstore/cosign-installer in release.yml).
-signs:
-  - cmd: cosign
-    # Sigstore bundle (cosign >= 2.2 writes it, cosign 3 requires it): one
-    # file holding the signature, the certificate, and the transparency-log entry.
-    signature: "${artifact}.sigstore.json"
-    args:
-      - sign-blob
-      - "--bundle=${signature}"
-      - "${artifact}"
-      - "--yes"
-    artifacts: checksum
-
 release:
   disable: true
 

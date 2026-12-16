@@ -1,8 +1,8 @@
 name: Release
-# Tag push (v*): builds binaries on all platforms, signs the checksum manifests
-# with Sigstore (keyless bundle, bound to this workflow's OIDC identity), uploads to
-# cli/<version>/ in S3, then - after approval in the "cli-production"
-# environment - copies the versioned artifacts to cli/latest/.
+# Tag push (v*): builds binaries on all platforms, signs each checksum manifest
+# with the release signing key (secret RELEASE_SIGNING_KEY; public half embedded
+# in install.sh), uploads to cli/<version>/ in S3, then - after approval in the
+# "cli-production" environment - copies the versioned artifacts to cli/latest/.
 #
 # workflow_dispatch: re-publishes an already built cli/<version>/ to cli/latest/.
 # Build jobs are skipped; only publish-latest runs, still behind the environment gate.
@@ -45,11 +45,6 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ap-south-1
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v3
-        with:
-          cosign-release: "v3.1.6"
-
       - name: Run GoReleaser (mac)
         uses: goreleaser/goreleaser-action@v6
         with:
@@ -59,6 +54,29 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+
+      - name: Sign and upload checksum manifest
+        shell: bash
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          REF_NAME: ${{ github.ref_name }}
+          MANIFEST: dist/razorpay-mac-checksums.txt
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY="$RUNNER_TEMP/release-signing-key.pem"
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$KEY"
+          openssl dgst -sha256 -sign "$KEY" -out "$MANIFEST.sig" "$MANIFEST"
+          rm -f "$KEY"
+          # Verify with the public key embedded in install.sh so the installer
+          # is guaranteed to accept what this run signed.
+          sed -n "/^RELEASE_SIGNING_PUBLIC_KEY='/,/^-----END PUBLIC KEY-----'/p" install.sh \
+            | sed "s/^RELEASE_SIGNING_PUBLIC_KEY='//; s/'$//" > "$RUNNER_TEMP/release-signing-key.pub.pem"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/release-signing-key.pub.pem" \
+            -signature "$MANIFEST.sig" "$MANIFEST"
+          aws s3 cp "$MANIFEST.sig" \
+            "s3://rzp-1415-prod-docs-website/cli/${REF_NAME#v}/razorpay-mac-checksums.txt.sig" \
+            --content-type application/octet-stream --region ap-south-1
 
 # ---------------------------------------------------------------------------
 # Linux — binary archives + .deb + .rpm packages
@@ -86,11 +104,6 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ap-south-1
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v3
-        with:
-          cosign-release: "v3.1.6"
-
       - name: Run GoReleaser (linux)
         uses: goreleaser/goreleaser-action@v6
         with:
@@ -100,6 +113,29 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+
+      - name: Sign and upload checksum manifest
+        shell: bash
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          REF_NAME: ${{ github.ref_name }}
+          MANIFEST: dist/razorpay-linux-checksums.txt
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY="$RUNNER_TEMP/release-signing-key.pem"
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$KEY"
+          openssl dgst -sha256 -sign "$KEY" -out "$MANIFEST.sig" "$MANIFEST"
+          rm -f "$KEY"
+          # Verify with the public key embedded in install.sh so the installer
+          # is guaranteed to accept what this run signed.
+          sed -n "/^RELEASE_SIGNING_PUBLIC_KEY='/,/^-----END PUBLIC KEY-----'/p" install.sh \
+            | sed "s/^RELEASE_SIGNING_PUBLIC_KEY='//; s/'$//" > "$RUNNER_TEMP/release-signing-key.pub.pem"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/release-signing-key.pub.pem" \
+            -signature "$MANIFEST.sig" "$MANIFEST"
+          aws s3 cp "$MANIFEST.sig" \
+            "s3://rzp-1415-prod-docs-website/cli/${REF_NAME#v}/razorpay-linux-checksums.txt.sig" \
+            --content-type application/octet-stream --region ap-south-1
 
 # ---------------------------------------------------------------------------
 # Windows — binary zip archives
@@ -127,11 +163,6 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ap-south-1
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v3
-        with:
-          cosign-release: "v3.1.6"
-
       - name: Run GoReleaser (windows)
         uses: goreleaser/goreleaser-action@v6
         with:
@@ -141,6 +172,29 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+
+      - name: Sign and upload checksum manifest
+        shell: bash
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          REF_NAME: ${{ github.ref_name }}
+          MANIFEST: dist/razorpay-windows-checksums.txt
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY="$RUNNER_TEMP/release-signing-key.pem"
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$KEY"
+          openssl dgst -sha256 -sign "$KEY" -out "$MANIFEST.sig" "$MANIFEST"
+          rm -f "$KEY"
+          # Verify with the public key embedded in install.sh so the installer
+          # is guaranteed to accept what this run signed.
+          sed -n "/^RELEASE_SIGNING_PUBLIC_KEY='/,/^-----END PUBLIC KEY-----'/p" install.sh \
+            | sed "s/^RELEASE_SIGNING_PUBLIC_KEY='//; s/'$//" > "$RUNNER_TEMP/release-signing-key.pub.pem"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/release-signing-key.pub.pem" \
+            -signature "$MANIFEST.sig" "$MANIFEST"
+          aws s3 cp "$MANIFEST.sig" \
+            "s3://rzp-1415-prod-docs-website/cli/${REF_NAME#v}/razorpay-windows-checksums.txt.sig" \
+            --content-type application/octet-stream --region ap-south-1
 
 # ---------------------------------------------------------------------------
 # Promote cli/<version>/ to cli/latest/.
@@ -224,9 +278,9 @@ jobs:
             "razorpay_${VERSION_NUM}_linux_arm64.rpm" \
             "razorpay_${VERSION_NUM}_windows_x86_64.zip" \
             "razorpay_${VERSION_NUM}_windows_i386.zip" \
-            "razorpay-mac-checksums.txt"     "razorpay-mac-checksums.txt.sigstore.json" \
-            "razorpay-linux-checksums.txt"   "razorpay-linux-checksums.txt.sigstore.json" \
-            "razorpay-windows-checksums.txt" "razorpay-windows-checksums.txt.sigstore.json"
+            "razorpay-mac-checksums.txt"     "razorpay-mac-checksums.txt.sig" \
+            "razorpay-linux-checksums.txt"   "razorpay-linux-checksums.txt.sig" \
+            "razorpay-windows-checksums.txt" "razorpay-windows-checksums.txt.sig"
           do
             if ! aws s3api head-object --bucket "$BUCKET" --key "cli/${VERSION_NUM}/${key}" --region "$REGION" >/dev/null 2>&1; then
               echo "::error::missing s3://${BUCKET}/cli/${VERSION_NUM}/${key}"
@@ -261,10 +315,10 @@ jobs:
           promote "razorpay_${VERSION_NUM}_windows_x86_64.zip" razorpay_windows_x86_64.zip application/zip
           promote "razorpay_${VERSION_NUM}_windows_i386.zip"   razorpay_windows_i386.zip   application/zip
 
-          # Checksum manifests plus their Sigstore bundles
+          # Checksum manifests plus their signatures
           for os in mac linux windows; do
-            promote "razorpay-${os}-checksums.txt"               "razorpay-${os}-checksums.txt"               text/plain
-            promote "razorpay-${os}-checksums.txt.sigstore.json" "razorpay-${os}-checksums.txt.sigstore.json" application/json
+            promote "razorpay-${os}-checksums.txt"     "razorpay-${os}-checksums.txt"     text/plain
+            promote "razorpay-${os}-checksums.txt.sig" "razorpay-${os}-checksums.txt.sig" application/octet-stream
           done
 
       - name: Write install script and version marker

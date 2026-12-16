@@ -11,13 +11,13 @@ To install the Razorpay CLI, you must complete the following actions:
 
 ### Quick Install (macOS and Linux)
 
-Run the install script to automatically detect your OS and architecture, download the latest binary, verify its SHA-256 checksum, and install it to `~/.local/bin`:
+Run the install script to automatically detect your OS and architecture, download the latest binary, verify the release signature and SHA-256 checksum, and install it to `~/.local/bin`:
 
 ```bash
 curl -fsSL https://razorpay.com/cli/latest/install.sh | bash
 ```
 
-If [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is installed, the script also verifies the Sigstore signature on the checksum manifest and refuses to install if it does not match the Razorpay CLI release workflow identity.
+The script verifies the checksum manifest against the Razorpay CLI release signing key (embedded in the script) using `openssl`, then verifies the archive against that manifest. It refuses to install if either check fails.
 
 ### Homebrew (macOS)
 

@@ -5,10 +5,14 @@ BINARY="razorpay"
 INSTALL_DIR="$HOME/.local/bin"
 BASE_URL="${RAZORPAY_CLI_BASE_URL:-https://razorpay.com/cli/latest}"
 
-# Identity that signs the checksum manifest: the release workflow of this
-# repository, run from a v* tag, authenticated through GitHub's OIDC issuer.
-SIGNING_IDENTITY_REGEXP='^https://github\.com/razorpay/razorpay-cli/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
-SIGNING_OIDC_ISSUER='https://token.actions.githubusercontent.com'
+# Public half of the release signing key. The release workflow signs each
+# checksum manifest with the matching private key (GitHub secret
+# RELEASE_SIGNING_KEY); this installer refuses anything it cannot verify.
+# Rotating the key means updating this block and the secret together.
+RELEASE_SIGNING_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1BpFG59voMtnct8xI1Czup45Ypo5
+1u6ADj1Wq81GUNgjUgGXP1RkVi1c0k5fNgHyggHD7iqcAb0wwDaJL5ymiw==
+-----END PUBLIC KEY-----'
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -52,22 +56,19 @@ curl -fsSL "${BASE_URL}/${ARCHIVE}"   -o "$TMP_DIR/$ARCHIVE"
 curl -fsSL "${BASE_URL}/${CHECKSUMS}" -o "$TMP_DIR/$CHECKSUMS"
 
 # ---------------------------------------------------------------------------
-# Verify the checksum manifest signature (Sigstore) when cosign is available
+# Verify the checksum manifest signature before trusting anything in it
 # ---------------------------------------------------------------------------
-if command -v cosign >/dev/null 2>&1; then
-  echo "Verifying checksum manifest signature..."
-  curl -fsSL "${BASE_URL}/${CHECKSUMS}.sigstore.json" -o "$TMP_DIR/$CHECKSUMS.sigstore.json" \
-    || die "Signature bundle ${CHECKSUMS}.sigstore.json is not published for ${VERSION}. Refusing to install."
-  cosign verify-blob \
-    --bundle "$TMP_DIR/$CHECKSUMS.sigstore.json" \
-    --certificate-identity-regexp "$SIGNING_IDENTITY_REGEXP" \
-    --certificate-oidc-issuer "$SIGNING_OIDC_ISSUER" \
-    "$TMP_DIR/$CHECKSUMS" >/dev/null \
-    || die "Signature verification failed for ${CHECKSUMS}. Refusing to install."
-else
-  echo "NOTE: cosign not found; skipping signature verification of the checksum manifest."
-  echo "      Install cosign (https://docs.sigstore.dev) to verify the release signature."
-fi
+command -v openssl >/dev/null 2>&1 || die "openssl is required to verify the release signature."
+
+echo "Verifying checksum manifest signature..."
+curl -fsSL "${BASE_URL}/${CHECKSUMS}.sig" -o "$TMP_DIR/$CHECKSUMS.sig" \
+  || die "Signature ${CHECKSUMS}.sig is not published for ${VERSION}. Refusing to install."
+printf '%s\n' "$RELEASE_SIGNING_PUBLIC_KEY" > "$TMP_DIR/release-signing-key.pub.pem"
+openssl dgst -sha256 \
+  -verify "$TMP_DIR/release-signing-key.pub.pem" \
+  -signature "$TMP_DIR/$CHECKSUMS.sig" \
+  "$TMP_DIR/$CHECKSUMS" >/dev/null 2>&1 \
+  || die "Signature verification failed for ${CHECKSUMS}. Refusing to install."
 
 # ---------------------------------------------------------------------------
 # Verify the archive checksum before touching its contents
